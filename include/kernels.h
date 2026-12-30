@@ -14,7 +14,7 @@ namespace cpu
     void mul(const Tensor &a, const Tensor &b, Tensor &out);
     void div(const Tensor &a, const Tensor &b, Tensor &out);
     void contiguous(const Tensor &src, Tensor &dst);
-    void matmul(const Tensor &a_view, const Tensor &b_view, Tensor &out, size_t batch_count, size_t M, size_t K, rsize_t N);
+    void matmul(const Tensor &a_view, const Tensor &b_view, Tensor &out, size_t batch_count, size_t M, size_t K, size_t N);
     void sum(const Tensor& src, Tensor& out, size_t reduce_dim);
     void cast(const Tensor& src, Tensor& dst);
 }
@@ -27,8 +27,7 @@ namespace cuda
     void mul(const Tensor& a, const Tensor& b, Tensor& out);
     void div(const Tensor& a, const Tensor& b, Tensor& out);
     void contiguous(const Tensor& src, Tensor& dst);
-    void matmul(const Tensor& a_view, const Tensor& b_view, Tensor& out, size_t batch_count,
-                size_t M, size_t K, rsize_t N);
+    void matmul(const Tensor& a_view, const Tensor& b_view, Tensor& out, size_t batch_count, size_t M, size_t K, size_t N);
     void sum(const Tensor& src, Tensor& out, size_t reduce_dim);
     void cast(const Tensor& src, Tensor& dst);
 }

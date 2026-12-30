@@ -124,11 +124,10 @@ public:
      * @throws std::invalid_argument If @p data.size() does not match the total element count of @p shape
      */
     template <typename T>
-    static Tensor from_vector(const std::vector<size_t> shape, const std::vector<T>& data,
-                              Device device = {DeviceType::CPU, 0})
+    static Tensor from_vector(const std::vector<size_t> shape, const std::vector<T>& data, Device device = {DeviceType::CPU, 0})
     {
         DType dt = cpp_to_dtype<T>();
-        Tensor t(shape, dt);
+        Tensor t(shape, dt, device);
 
         if (data.size() != t.numel())
         {
@@ -391,7 +390,7 @@ public:
      */
     Tensor operator-(const Tensor& other) const
     {
-        return binary_op(*this, other, &DeviceKernels::add);
+        return binary_op(*this, other, &DeviceKernels::sub);
     }
 
     /**
@@ -401,7 +400,7 @@ public:
      */
     Tensor operator*(const Tensor& other) const
     {
-        return binary_op(*this, other, &DeviceKernels::add);
+        return binary_op(*this, other, &DeviceKernels::mul);
     }
 
     /**
@@ -411,7 +410,7 @@ public:
      */
     Tensor operator/(const Tensor& other) const
     {
-        return binary_op(*this, other, &DeviceKernels::add);
+        return binary_op(*this, other, &DeviceKernels::div);
     }
 
     /**

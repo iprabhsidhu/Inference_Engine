@@ -116,7 +116,7 @@ namespace cuda
 	void mul(const Tensor& a, const Tensor& b, Tensor& out) { launch_binary(a, b, out, MulOp{}); }
 	void div(const Tensor& a, const Tensor& b, Tensor& out) { launch_binary(a, b, out, DivOp{}); }
 
-	void contiguous(const Tensor& src, Tensor& dst) {
+	__global__ void contiguous(const Tensor& src, Tensor& dst) {
 		size_t total = dst.numel();
 		size_t ndim = src.shape().size();
 		std::vector<size_t> coords(ndim, 0);
