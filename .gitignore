@@ -1,4 +1,7 @@
 build
 docs
 .vscode
+CMakeSettings.json
+.vs
+
 
