@@ -116,26 +116,39 @@ namespace cuda
 	void mul(const Tensor& a, const Tensor& b, Tensor& out) { launch_binary(a, b, out, MulOp{}); }
 	void div(const Tensor& a, const Tensor& b, Tensor& out) { launch_binary(a, b, out, DivOp{}); }
 
-	__global__ void contiguous(const Tensor& src, Tensor& dst) {
+	template <typename scalar_t>
+	__global__ void contiguous_kernel(const scalar_t* src, scalar_t* dst,
+		StrideMeta meta, size_t total)
+	{
+		size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+		if (idx >= total) return;
+
+		size_t rem = idx, off = 0;               
+		for (int d = static_cast<int>(meta.ndim) - 1; d >= 0; --d)
+		{
+			off += (rem % meta.shape[d]) * meta.strides[d];
+			rem /= meta.shape[d];
+		}
+		dst[idx] = src[off];
+	}
+
+	void contiguous(const Tensor& src, Tensor& dst) 
+	{
 		size_t total = dst.numel();
-		size_t ndim = src.shape().size();
-		std::vector<size_t> coords(ndim, 0);
+		if (total == 0) return;
 
+		CudaDeviceGuard guard(src.device().index);
+		StrideMeta meta = make_meta(src.shape(), src.strides());
+		int threads = 256;
+		int blocks = static_cast<int>((total + threads - 1) / threads);
+#ifdef __CUDACC__
 		DISPATCH_DTYPE(src.dtype(), {
-			const scalar_t* s_ptr = src.data_ptr<scalar_t>();
-			scalar_t* d_ptr       = dst.data_ptr<scalar_t>();
-
-			for (size_t linear = 0; linear < total; ++linear) {
-				size_t src_off = 0;
-				for (size_t d = 0; d < ndim; ++d) src_off += coords[d] * src.strides()[d];
-				d_ptr[linear] = s_ptr[src_off];
-
-				for (int d = static_cast<int>(ndim) - 1; d >= 0; --d) {
-					if (++coords[d] < src.shape()[d]) break;
-					coords[d] = 0;
-				}
-			}
+			contiguous_kernel<scalar_t><<<blocks, threads>>>(src.data_ptr<scalar_t>(), dst.data_ptr<scalar_t>(), meta, total);
 		});
+#endif // __CUDACC__
+
+		CUDA_CHECK(cudaGetLastError());
+		CUDA_CHECK(cudaDeviceSynchronize());
 	}
 
 	template <typename scalar_t>
