@@ -120,6 +120,16 @@ Tensor Tensor::to(DType target_dtype) const
 
 Tensor Tensor::transpose(size_t dim0, size_t dim1) const
 {
+    int rank = static_cast<int>(shape_.size());
+
+    // Normalize negetive indices
+    if (dim0 < 0) dim0 += rank;
+    if (dim1 < 0) dim1 += rank;
+
+    // Bound check
+    if (dim0 < 0 || dim0 >= rank || dim1 < 0 || dim1 >= rank) 
+        throw std::invalid_argument("Dimension out of range (expected to be in range of [" + std::to_string(-rank) + ", " + std::to_string(rank - 1) + "])");
+
     auto new_shape = shape_;
     auto new_strides = strides_;
     std::swap(new_shape[dim0], new_shape[dim1]);

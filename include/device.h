@@ -22,6 +22,22 @@ enum class DeviceType
 };
 
 /**
+* @brief Small helper function that converts a @enum DeviceType value into a human-readable string
+* 
+*/
+inline std::string device_type_name(DeviceType type)
+{
+    switch (type)
+    {
+    case DeviceType::CPU:
+        return "cpu";
+    case DeviceType::CUDA:
+        return "cuda";
+    }
+    return "unknown";
+}
+
+/**
  * @struct Device
  * @brief Represents a specific compute device instance (type and device index)
  */

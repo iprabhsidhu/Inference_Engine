@@ -31,6 +31,42 @@ inline std::size_t dtype_size(DType dtype)
     throw std::invalid_argument("Unsupported dtype");
 }
 
+inline constexpr DType promote_dtype(DType a, DType b)
+{
+    return (static_cast<int>(a) < static_cast<int>(b) ? a : b);
+}
+
+template <typename T>
+inline constexpr DType promote_tensor_scalar(DType tensor_dt)
+{
+    if constexpr (std::is_floating_point_v<T>())
+    {
+        return DType::Float32;
+    }
+    else
+    {
+        return tensor_dt;
+    }
+}
+
+inline constexpr std::string_view dtype_name(DType dtype)
+{
+    switch (dtype)
+    {
+    #define DEFINE_NAME(name, cpp_type) \
+    case DType::name: \
+        return #name;
+        FORALL_DTYPES(DEFINE_NAME);
+    #undef DEFINE_NAME
+    }
+    return "Unknown";
+}
+
+inline std::ostream& operator<<(std::ostream& os, DType dtype)
+{
+    return os << dtype_name(dtype);
+}
+
 template <typename T> constexpr DType cpp_to_dtype();
 #define DEFINE_TRAIT(name, cpp_type)                                                               \
     template <> constexpr DType cpp_to_dtype<cpp_type>() { return DType::name; }

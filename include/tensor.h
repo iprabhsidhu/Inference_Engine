@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
+#include <optional>
 #include <iostream>
 
 #include <device.h>
@@ -81,6 +82,28 @@ private:
          os << "}";
      }
 
+     template <typename T>
+     void validate_data_ptr(std::optional<DeviceType> expected_device) const
+     {
+         if (!storage_)
+            throw std::invalid_argument("Tensor has uninitialized storage buffer");
+
+        if (expected_device.has_value() && storage_->device().type != *expected_device)
+            throw std::runtime_error("Device mismatch, expected " + device_type_name(*expected_device) + " but tensor is on " + storage_->device().str());
+
+        if constexpr(!std::is_same_v<T, void> && !std::is_same_v<T, std::byte>)
+        {
+            if (cpp_to_dtype<T>() != dtype_)
+            {
+                std::string("dtype mismatch, tensor has dtype " + std::string(dtype_name(dtype_)));
+            }
+        }
+     }
+
+     std::byte* offset_byte_ptr() {return storage_->data() + storage_offset_ * dtype_size(dtype_); }
+
+     const std::byte* offset_byte_ptr() const { return storage_->data() + storage_offset_ * dtype_size(dtype_); }
+
 public:
     /**
      * @brief Constructs a tensor with given shape and dtype.
@@ -111,7 +134,31 @@ public:
            DType dtype, size_t storage_offset = 0)
         : storage_(storage), shape_(shape), strides_(stride), dtype_(dtype),
           storage_offset_(storage_offset)
-    {   }
+    { 
+        if(!storage_)
+            throw std::invalid_argument("Tensor storage cannot be null");
+
+        if (shape_.size() != strides_.size())
+            throw std::invalid_argument("rank of shape and strides do not match. Expected rank " + std::to_string(shape_.size()) + ", got " + std::to_string(strides_.size()));
+
+        bool is_empty = false;
+        size_t max_offset = storage_offset_;
+        for (size_t i = 0; i < shape_.size(); ++i)
+        {
+            if (shape_[i] == 0)
+            {
+                is_empty = true;
+                break;
+            }
+            max_offset += (shape[i] - 1) * strides_[i];
+        }
+
+        size_t required_bytes = is_empty ? storage_offset_ * dtype_size(dtype_) : (max_offset + 1) * dtype_size(dtype_);
+        if (required_bytes > storage_->nbytes())
+        {
+            throw std::out_of_range("Tensor view with required bytes" + std::to_string(required_bytes) + " exceeds underlaying storage, can only hold " + std::to_string(storage_->nbytes()) + ",");
+        }
+    }
 
     /**
      * @brief Factory Initializer from typed data: Tensor::from_vector<dtype>({shape},{data},
@@ -131,7 +178,7 @@ public:
 
         if (data.size() != t.numel())
         {
-            throw std::invalid_argument("Data length does not match tensor shape.");
+            throw std::invalid_argument("Data length does not match tensor shape. Expected length " + std::to_string(t.numel()) + ", got " + std::to_string(data.size()));
         }
 
         if (!data.empty())
@@ -184,6 +231,9 @@ public:
      */
     template <typename T> T& at(const std::vector<size_t>& indices)
     {
+        if (cpp_to_dtype<T>() != dtype_)
+            throw std::invalid_argument("dtype mismatch " + std::string(dtype_name(dtype_)));
+
         if (!device().is_cpu())
             throw std::runtime_error("Cannot dereference GPU tensor via at(); call .cpu() first");
 
@@ -292,6 +342,12 @@ public:
      */
     template <typename T> T* data_ptr()
     {
+        if (cpp_to_dtype<T>() != dtype_)
+            throw std::invalid_argument("dtype mismatch " + std::string(dtype_name(dtype_)));
+
+        if (!storage_)
+            throw std::invalid_argument("Storage buffer is null");
+
         return reinterpret_cast<T*>(storage_->data()) + storage_offset_;
     }
 
@@ -302,6 +358,12 @@ public:
      */
     template <typename T> const T* data_ptr() const
     {
+        if (cpp_to_dtype<T>() != dtype_)
+            throw std::invalid_argument("dtype mismatch, tensor is" + std::string(dtype_name(dtype_)) + ", but requested is " + std::string(dtype_name(cpp_to_dtype<T>())));
+
+        if (!storage_)
+            throw std::invalid_argument("Storage buffer is null");
+
         return reinterpret_cast<T*>(storage_->data()) + storage_offset_;
     }
 
@@ -357,16 +419,19 @@ public:
     template <typename KernelMember> 
     static Tensor binary_op(const Tensor& a, const Tensor& b, KernelMember kernel_fn)
     {
-        if (a.dtype_ != b.dtype_)
-            throw std::invalid_argument("dtype mismatch");
         if (a.device() != b.device())
             throw std::invalid_argument("device mismatch");
 
-        auto out_shape = broadcast_shapes(a.shape_, b.shape_);
-        Tensor a_view = a.broadcast_to(out_shape);
-        Tensor b_view = b.broadcast_to(out_shape);
+        DType out_dtype = promote_dtype(a.dtype_, b.dtype_);
 
-        Tensor out(out_shape, a.dtype_, a.device());
+        Tensor a_cast = (a.dtype_ == out_dtype) ? a : a.to(out_dtype);
+        Tensor b_cast = (b.dtype_ == out_dtype) ? b : b.to(out_dtype);
+
+        auto out_shape = broadcast_shapes(a_cast.shape_, b_cast.shape_);
+        Tensor a_view = a_cast.broadcast_to(out_shape);
+        Tensor b_view = b_cast.broadcast_to(out_shape);
+
+        Tensor out(out_shape, out_dtype, a.device());
         
         (get_kernels(a.device()).*kernel_fn)(a_view, b_view, out);
 
@@ -414,6 +479,53 @@ public:
     }
 
     /**
+     * @brief Tensor and scalar addition operator (`*this + other`).
+     * @param[in] other Right-hand side scalar operand.
+     * @return A new Tensor containing the element-wise sum.
+     */
+    template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+    Tensor operator+(const T other) const
+    {
+        return *this + Tensor::full<T>({}, other, this->storage_->device());
+    }
+
+    /**
+     * @brief Tensor and scalar subtraction operator (`*this - other`).
+     * @param[in] other Right-hand side scalar operand.
+     * @return A new Tensor containing the element-wise difference.
+     */
+    template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+    Tensor operator-(const T other) const
+    {
+        return *this - Tensor::full<T>({}, other, this->storage_->device());
+    }
+
+    /**
+     * @brief Tensor and scalar multiplication operator (`*this * other`).
+     * @param[in] other Right-hand side scalar operand.
+     * @return A new Tensor containing the element-wise product.
+     */
+    template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+    Tensor operator*(const T other) const
+    {
+        return *this * Tensor::full<T>({}, other, this->storage_->device());
+    }
+
+    /**
+     * @brief Tensor and scalar division operator (`*this / other`).
+     * @param[in] other Right-hand side scalar operand.
+     * @return A new Tensor containing the element-wise quotient.
+     */
+    template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+    Tensor operator/(const T other) const
+    {
+        if (other == 0)
+            throw std::invalid_argument("Division by zero");
+
+        return *this / Tensor::full<T>({}, other, this->storage_->device());
+    }
+
+    /**
      * @brief Performs matrix multiplication (including batched matmul) on two tensors.
      *
      * @param[in] a Left-hand tensor operand.
@@ -448,5 +560,60 @@ public:
     */
     void print(std::ostream& os = std::cout);
 };
+
+template <typename T>
+std::ostream& operator<<(std::ostream& os, const std::vector<T>& vec)
+{
+    os << "[";
+    for (size_t i = 0; i < vec.size(); ++i)
+    {
+        os << vec[i] << (i + 1 < vec.size() ? ", " : "");
+    }
+    return os << "]";
+}
+
+/**
+     * @brief Tensor and scalar addition operator (`other + tensor`).
+     * @param[in] other Right-hand side scalar operand.
+     * @return A new Tensor containing the element-wise sum.
+     */
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+Tensor operator+(T other, const Tensor& tensor)
+{
+    return tensor + other;
+}
+
+/**
+ * @brief Tensor and scalar subtraction operator (`other - tensor`).
+ * @param[in] other Right-hand side scalar operand.
+ * @return A new Tensor containing the element-wise difference.
+ */
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+Tensor operator-(T other, const Tensor& tensor)
+{
+    return Tensor::full({}, other, tensor.device()) - tensor;
+}
+
+/**
+ * @brief Tensor and scalar multiplication operator (`other * tensor`).
+ * @param[in] other Right-hand side scalar operand.
+ * @return A new Tensor containing the element-wise product.
+ */
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+Tensor operator*(T other, const Tensor& tensor)
+{
+    return tensor * other;
+}
+
+/**
+ * @brief Tensor and scalar division operator (`other / tensor`).
+ * @param[in] other Right-hand side scalar operand.
+ * @return A new Tensor containing the element-wise quotient.
+ */
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+Tensor operator/(T other, const Tensor& tensor)
+{
+    return Tensor::full({}, other, tensor.device()) / tensor;
+}
 
 #endif
